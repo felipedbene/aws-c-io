@@ -67,6 +67,9 @@ enum aws_event_loop_type {
     AWS_EVENT_LOOP_IOCP,
     AWS_EVENT_LOOP_KQUEUE,
     AWS_EVENT_LOOP_DISPATCH_QUEUE,
+    /* Level-triggered poll() backend. Platform default on Haiku, where kqueue does not drive
+     * sockets and epoll is absent. See source/haiku/poll_event_loop.c. */
+    AWS_EVENT_LOOP_POLL,
 };
 
 /**
