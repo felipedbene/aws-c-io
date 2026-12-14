@@ -155,13 +155,28 @@ elseif (CMAKE_SYSTEM_NAME STREQUAL "FreeBSD" OR CMAKE_SYSTEM_NAME STREQUAL "NetB
     set(USE_S2N ON)
 
 elseif (CMAKE_SYSTEM_NAME STREQUAL "Haiku")
+    # Haiku ships <sys/event.h> (kqueue) via libbsd, but it does not drive sockets -- a
+    # connected socket's write-readiness never surfaces in the real long-lived loop (see
+    # felipedbene/Haiku-Graviton#1203). Haiku has no <sys/epoll.h>. poll() works reliably and
+    # is level-triggered, so it is the default backend here. The kqueue path is kept buildable
+    # behind -DAWS_HAIKU_USE_KQUEUE=ON for comparison/repro only; it is known not to work.
+    option(AWS_HAIKU_USE_KQUEUE "Use the (known-broken-on-Haiku) kqueue backend instead of poll()" OFF)
+
     file(GLOB AWS_IO_OS_HEADERS
             )
-    file(GLOB AWS_IO_OS_SRC
-            "source/bsd/*.c"
-            "source/posix/*.c"
-            )
-    list(APPEND EVENT_LOOP_DEFINES "KQUEUE")
+    if (AWS_HAIKU_USE_KQUEUE)
+        file(GLOB AWS_IO_OS_SRC
+                "source/bsd/*.c"
+                "source/posix/*.c"
+                )
+        list(APPEND EVENT_LOOP_DEFINES "KQUEUE")
+    else ()
+        file(GLOB AWS_IO_OS_SRC
+                "source/haiku/*.c"
+                "source/posix/*.c"
+                )
+        list(APPEND EVENT_LOOP_DEFINES "POLL")
+    endif ()
     set(USE_S2N ON)
 
 endif()
