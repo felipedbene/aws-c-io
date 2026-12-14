@@ -830,17 +830,28 @@ static int s_aws_event_flags_from_kevent(struct kevent *kevent) {
     if (kevent->flags & EV_ERROR) {
         event_flags |= AWS_IO_EVENT_TYPE_ERROR;
     } else if (kevent->filter == EVFILT_READ) {
+#if defined(__HAIKU__)
+        /* Haiku's kqueue signals EVFILT_READ/WRITE readiness but leaves kevent.data
+         * at 0, unlike the BSDs/macOS which report byte count / send-buffer space.
+         * Treat the event itself as the readiness signal. (Haiku-Graviton #1190) */
+        event_flags |= AWS_IO_EVENT_TYPE_READABLE;
+#else
         if (kevent->data != 0) {
             event_flags |= AWS_IO_EVENT_TYPE_READABLE;
         }
+#endif
 
         if (kevent->flags & EV_EOF) {
             event_flags |= AWS_IO_EVENT_TYPE_CLOSED;
         }
     } else if (kevent->filter == EVFILT_WRITE) {
+#if defined(__HAIKU__)
+        event_flags |= AWS_IO_EVENT_TYPE_WRITABLE;
+#else
         if (kevent->data != 0) {
             event_flags |= AWS_IO_EVENT_TYPE_WRITABLE;
         }
+#endif
 
         if (kevent->flags & EV_EOF) {
             event_flags |= AWS_IO_EVENT_TYPE_CLOSED;
