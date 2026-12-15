@@ -48,6 +48,12 @@ struct aws_event_loop_vtable {
     int (*unsubscribe_from_io_events)(struct aws_event_loop *event_loop, struct aws_io_handle *handle);
     void (*free_io_event_resources)(void *user_data);
     bool (*is_on_callers_thread)(struct aws_event_loop *event_loop);
+    /* Optional. Update the I/O event types an already-subscribed handle is watched for, without
+     * re-subscribing. Only the level-triggered Haiku poll() backend implements this (to drop
+     * POLLOUT interest while a socket has nothing queued to write, avoiding a busy-spin on the
+     * perpetually-writable descriptor). Edge-triggered backends (epoll/kqueue) leave it NULL and
+     * the public wrapper is a no-op for them. Must be called on the event-loop thread. */
+    int (*update_io_event_subscription)(struct aws_event_loop *event_loop, struct aws_io_handle *handle, int events);
 };
 
 /**

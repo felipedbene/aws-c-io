@@ -1859,6 +1859,21 @@ static int s_process_socket_write_requests(struct aws_socket *socket, struct soc
         aws_event_loop_schedule_task_now(socket->event_loop, &socket_impl->written_task);
     }
 
+    /* Tell the event loop whether we still need WRITABLE notifications. On a level-triggered backend
+     * (Haiku poll()), a connected socket with a free send buffer is perpetually writable, so leaving
+     * POLLOUT requested while nothing is queued to write makes poll() return immediately every tick
+     * -- a busy-spin that dominated the 2 GiB download profile (#1203). Request WRITABLE only while a
+     * send has left data queued (EAGAIN); drop it once the queue drains. This mirrors, for the
+     * level-triggered loop, the edge-triggered behaviour epoll/kqueue already get for free, and is a
+     * no-op on those backends (their event loops do not implement update_io_event_subscription). */
+    if (socket_impl->currently_subscribed && socket->event_loop != NULL) {
+        int io_event_interest = AWS_IO_EVENT_TYPE_READABLE;
+        if (!aws_linked_list_empty(&socket_impl->write_queue)) {
+            io_event_interest |= AWS_IO_EVENT_TYPE_WRITABLE;
+        }
+        aws_event_loop_update_io_event_subscription(socket->event_loop, &socket->io_handle, io_event_interest);
+    }
+
     /* Only report error if aws_socket_write() invoked this function and its write_request failed */
     if (!parent_request_failed) {
         return AWS_OP_SUCCESS;

@@ -328,6 +328,21 @@ AWS_IO_API
 int aws_event_loop_unsubscribe_from_io_events(struct aws_event_loop *event_loop, struct aws_io_handle *handle);
 
 /**
+ * Updates the set of I/O event types (AWS_IO_EVENT_TYPE_*) an already-subscribed handle is watched
+ * for, without unsubscribing and re-subscribing. Must be called on the event-loop thread.
+ *
+ * Only the level-triggered poll() backend acts on this; it is how a caller withdraws WRITABLE
+ * interest while it has nothing queued to write, so the loop stops requesting POLLOUT on a
+ * perpetually-writable socket (otherwise poll() returns immediately every tick -- a busy-spin).
+ * Edge-triggered backends (epoll/kqueue) do not implement it and this call is a harmless no-op.
+ */
+AWS_IO_API
+int aws_event_loop_update_io_event_subscription(
+    struct aws_event_loop *event_loop,
+    struct aws_io_handle *handle,
+    int events);
+
+/**
  * Cleans up resources (user_data) associated with the I/O eventing subsystem for a given handle. This should only
  * ever be necessary in the case where you are cleaning up an event loop during shutdown and its thread has already
  * been joined.

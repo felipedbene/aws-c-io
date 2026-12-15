@@ -64,6 +64,7 @@ static int s_subscribe_to_io_events(
     aws_event_loop_on_event_fn *on_event,
     void *user_data);
 static int s_unsubscribe_from_io_events(struct aws_event_loop *event_loop, struct aws_io_handle *handle);
+static int s_update_io_event_subscription(struct aws_event_loop *event_loop, struct aws_io_handle *handle, int events);
 static void s_free_io_event_resources(void *user_data);
 static bool s_is_on_callers_thread(struct aws_event_loop *event_loop);
 
@@ -82,6 +83,7 @@ static struct aws_event_loop_vtable s_vtable = {
     .connect_to_io_completion_port = s_connect_to_io_completion_port,
     .subscribe_to_io_events = s_subscribe_to_io_events,
     .unsubscribe_from_io_events = s_unsubscribe_from_io_events,
+    .update_io_event_subscription = s_update_io_event_subscription,
     .free_io_event_resources = s_free_io_event_resources,
     .is_on_callers_thread = s_is_on_callers_thread,
 };
@@ -481,6 +483,26 @@ static int s_unsubscribe_from_io_events(struct aws_event_loop *event_loop, struc
     s_schedule_task_now(event_loop, &additional_handle_data->cleanup_task);
 
     handle->additional_data = NULL;
+    return AWS_OP_SUCCESS;
+}
+
+/* Change which event types an already-subscribed handle is watched for. The next tick's
+ * s_build_poll_set() rebuilds the pollfd[] from this mask, so dropping AWS_IO_EVENT_TYPE_WRITABLE
+ * here stops poll() from requesting POLLOUT on that fd. A connected socket with a free send buffer
+ * is perpetually writable, so under level-triggered poll() an always-requested POLLOUT makes poll()
+ * return immediately on every tick -- a busy-spin that dominated 2 GiB download profiles (#1203).
+ * The posix socket withdraws WRITABLE interest whenever its write queue is empty and restores it
+ * when a send leaves data queued (EAGAIN), which is exactly the edge-triggered contract epoll/kqueue
+ * get for free. Runs on the event-loop thread (the public wrapper asserts this), so mutating the
+ * canonical subscription is race-free against s_build_poll_set(). */
+static int s_update_io_event_subscription(struct aws_event_loop *event_loop, struct aws_io_handle *handle, int events) {
+    (void)event_loop;
+    struct poll_event_data *event_data = handle->additional_data;
+    if (event_data == NULL || !event_data->is_subscribed) {
+        /* Not currently subscribed (e.g. torn down mid-flight); nothing to update. */
+        return AWS_OP_SUCCESS;
+    }
+    event_data->events = events;
     return AWS_OP_SUCCESS;
 }
 

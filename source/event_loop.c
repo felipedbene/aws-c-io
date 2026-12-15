@@ -728,6 +728,20 @@ int aws_event_loop_unsubscribe_from_io_events(struct aws_event_loop *event_loop,
     return event_loop->vtable->unsubscribe_from_io_events(event_loop, handle);
 }
 
+int aws_event_loop_update_io_event_subscription(
+    struct aws_event_loop *event_loop,
+    struct aws_io_handle *handle,
+    int events) {
+    AWS_ASSERT(aws_event_loop_thread_is_callers_thread(event_loop));
+    AWS_ASSERT(event_loop->vtable);
+    /* Optional vtable entry: only the level-triggered poll() backend implements it. For every
+     * edge-triggered backend it is NULL and updating the watched set is unnecessary, so no-op. */
+    if (event_loop->vtable->update_io_event_subscription == NULL) {
+        return AWS_OP_SUCCESS;
+    }
+    return event_loop->vtable->update_io_event_subscription(event_loop, handle, events);
+}
+
 void aws_event_loop_free_io_event_resources(struct aws_event_loop *event_loop, struct aws_io_handle *handle) {
     AWS_ASSERT(event_loop && event_loop->vtable->free_io_event_resources);
     event_loop->vtable->free_io_event_resources(handle->additional_data);
