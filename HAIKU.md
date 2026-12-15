@@ -57,6 +57,60 @@ aws s3 sync ./src500  s3://<bucket>/<scratch>/up/    # upload leg
 aws s3 sync s3://<bucket>/<scratch>/up/ ./down500    # download leg
 ```
 
+## Download perf: the POLLOUT busy-spin (#1203, branch `haiku/poll-reduce-wakeups`)
+
+Profiling the CRT 2 GiB download on a c7g.large (`i-0be4ce58b13aebf1b`, conc=10)
+found the level-triggered loop making ~4.6M `poll()` calls to move 2 GiB vs
+classic's ~2.7k. An earlier O(n)-descriptors theory and a sub-millisecond
+timeout-truncation theory were both tested and disproved:
+
+- A `timeout`-argument histogram showed only 0.7% of download `poll()` calls
+  carried `timeout==0`; 83% carried a large timeout (100 ms–100 s) yet still
+  returned immediately. So the loop was not spinning on a truncated timer.
+- `fstat`-classifying the ready descriptors on each return showed **99.99% of
+  returns were driven by POLLOUT** (sockets reporting writable): 6.4M POLLOUT
+  returns / 28.4M POLLOUT events, vs only ~18k readable returns.
+
+Root cause: the posix socket subscribes once with `READABLE | WRITABLE` and
+relies on edge-triggered delivery (epoll `EPOLLET`, kqueue `EV_CLEAR`). A
+connected TCP socket with a free send buffer is perpetually writable, so under
+level-triggered `poll()` an always-requested `POLLOUT` makes `poll()` return
+immediately every tick. On a download there is nothing to send after the
+request, so this is a pure busy-spin. At Haiku's ~12 µs fixed `poll()` cost it
+burned ~54 s of system CPU per 2 GiB download.
+
+Fix (minimal, backend-safe): add an optional event-loop vtable entry
+`update_io_event_subscription` implemented only by the `poll()` backend (a no-op
+on the edge-triggered backends), and have the posix socket withdraw `WRITABLE`
+interest whenever its write queue is empty and restore it when a send leaves
+data queued (EAGAIN). This gives the level-triggered loop the same "wake for
+writable only when there is something to write" behaviour the edge-triggered
+backends get for free. READABLE handling is unchanged.
+
+### Before / after (2 GiB object, conc=10, same box)
+
+| metric | baseline `c7ad2fe` | fix `be485e4` |
+|---|---:|---:|
+| download `poll()` calls | 4,634,895 | 24,981 |
+| download system CPU | ~54 s | ~6.7 s |
+| download wall | 61.8 / 63.2 s | 59.7 / 61.5 s |
+| upload `poll()` calls | 1,283,787 | 264,364 |
+| upload wall / system | 21.4 s / 13.9 s | 20.3 s / 8.2 s |
+| 500×128 KiB up / down | 4.31 s / 5.15 s | 2.92 s / 4.00 s |
+
+The fix removes the busy-spin: download `poll()` calls drop ~185×, system CPU
+drops from ~54 s to ~6.7 s (on par with classic's ~6 s), and the small-file path
+gets faster. Correctness is unchanged: 2 GiB, 96 MiB multipart, and 500-object
+round-trips are all byte-identical; `s3 ls`/`sts` work.
+
+**The 2 GiB download wall-clock does not improve** (~62 s → ~60 s; classic is
+~37 s). The spin was consuming CPU concurrently with an I/O-wait-bound transfer,
+so it was never the wall-clock bottleneck. The remaining download gap is
+throughput (read windowing / part scheduling), a separate issue outside the
+event loop. Recommendation: land this fix (large CPU/efficiency win, faster
+small files, correctness-neutral, upstreamable), and keep `classic` as the
+default for large/download-heavy transfers until the throughput gap is closed.
+
 ## Commits on `haiku/poll-event-loop` (on top of `cfc0285`)
 
 | Commit subject | Concern |
