@@ -190,6 +190,15 @@ struct aws_event_loop_group *aws_event_loop_group_new(
 #define AWS_EVENT_LOOP_GROUP_STATIC_DEFAULT_MAX_LOOPS 96
 
 /**
+ * Haiku only: upper limit on the default loop count (loop_count == 0) of any event loop group, static default or not.
+ * Each Haiku poll() event loop holds a wakeup pipe (2 fds) and the default soft RLIMIT_NOFILE is 256, so a many-CPU
+ * host must not get half its processors as loops. 16 loops per group keeps an S3 client (bootstrap + body-streaming +
+ * file I/O = 16 + 16 + 8) at 80 pipe fds. An explicit loop_count is honoured as given.
+ * See felipedbene/Haiku-Graviton#1301.
+ */
+#define AWS_EVENT_LOOP_GROUP_HAIKU_DEFAULT_MAX_LOOPS 16
+
+/**
  * Creation function for the event loop group an SDK shares as its static default.
  * It has the default loop count of aws_event_loop_group_new() (half the processors),
  * but never more than AWS_EVENT_LOOP_GROUP_STATIC_DEFAULT_MAX_LOOPS.

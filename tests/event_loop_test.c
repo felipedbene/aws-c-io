@@ -1170,12 +1170,25 @@ static int s_test_event_loop_group_static_default_loop_count(struct aws_allocato
     (void)allocator;
     (void)ctx;
 
+#if defined(__HAIKU__)
+    /* Half the processors, capped at AWS_EVENT_LOOP_GROUP_HAIKU_DEFAULT_MAX_LOOPS (16) on Haiku (#1301). */
+    ASSERT_UINT_EQUALS(16, AWS_EVENT_LOOP_GROUP_HAIKU_DEFAULT_MAX_LOOPS);
+    ASSERT_UINT_EQUALS(1, aws_event_loop_group_static_default_loop_count(1));
+    ASSERT_UINT_EQUALS(1, aws_event_loop_group_static_default_loop_count(2));
+    ASSERT_UINT_EQUALS(15, aws_event_loop_group_static_default_loop_count(30));
+    ASSERT_UINT_EQUALS(16, aws_event_loop_group_static_default_loop_count(32));
+    ASSERT_UINT_EQUALS(16, aws_event_loop_group_static_default_loop_count(34));
+    ASSERT_UINT_EQUALS(16, aws_event_loop_group_static_default_loop_count(64));
+    ASSERT_UINT_EQUALS(16, aws_event_loop_group_static_default_loop_count(192));
+    ASSERT_UINT_EQUALS(16, aws_event_loop_group_static_default_loop_count(448));
+#else
     /* Half the processors, capped at AWS_EVENT_LOOP_GROUP_STATIC_DEFAULT_MAX_LOOPS. */
     ASSERT_UINT_EQUALS(1, aws_event_loop_group_static_default_loop_count(1));
     ASSERT_UINT_EQUALS(32, aws_event_loop_group_static_default_loop_count(64));
     ASSERT_UINT_EQUALS(96, aws_event_loop_group_static_default_loop_count(192));
     ASSERT_UINT_EQUALS(96, aws_event_loop_group_static_default_loop_count(194));
     ASSERT_UINT_EQUALS(96, aws_event_loop_group_static_default_loop_count(448));
+#endif
 
     return AWS_OP_SUCCESS;
 }
@@ -1200,6 +1213,47 @@ static int s_test_event_loop_group_new_static_default(struct aws_allocator *allo
 }
 
 AWS_TEST_CASE(event_loop_group_new_static_default, s_test_event_loop_group_new_static_default)
+
+/*
+ * A non-static group created with loop_count == 0 (what awscrt's EventLoopGroup(None), and so the AWS CLI's CRT
+ * bootstrap, asks for) gets the default count: half the processors, and on Haiku never more than
+ * AWS_EVENT_LOOP_GROUP_HAIKU_DEFAULT_MAX_LOOPS (#1301). An explicit loop_count above the cap is honoured.
+ */
+static int s_test_event_loop_group_default_loop_count(struct aws_allocator *allocator, void *ctx) {
+    (void)ctx;
+    aws_io_library_init(allocator);
+
+    size_t processor_count = aws_system_info_processor_count();
+    size_t expected = processor_count > 1 ? processor_count / 2 : processor_count;
+#if defined(__HAIKU__)
+    if (expected > AWS_EVENT_LOOP_GROUP_HAIKU_DEFAULT_MAX_LOOPS) {
+        expected = AWS_EVENT_LOOP_GROUP_HAIKU_DEFAULT_MAX_LOOPS;
+    }
+    ASSERT_TRUE(expected <= AWS_EVENT_LOOP_GROUP_HAIKU_DEFAULT_MAX_LOOPS);
+#endif
+
+    struct aws_event_loop_group_options default_options = {
+        .loop_count = 0,
+    };
+    struct aws_event_loop_group *default_group = aws_event_loop_group_new(allocator, &default_options);
+    ASSERT_NOT_NULL(default_group);
+    ASSERT_UINT_EQUALS(expected, aws_event_loop_group_get_loop_count(default_group));
+    aws_event_loop_group_release(default_group);
+
+    struct aws_event_loop_group_options explicit_options = {
+        .loop_count = 24,
+    };
+    struct aws_event_loop_group *explicit_group = aws_event_loop_group_new(allocator, &explicit_options);
+    ASSERT_NOT_NULL(explicit_group);
+    ASSERT_UINT_EQUALS(24, aws_event_loop_group_get_loop_count(explicit_group));
+    aws_event_loop_group_release(explicit_group);
+
+    aws_io_library_clean_up();
+
+    return AWS_OP_SUCCESS;
+}
+
+AWS_TEST_CASE(event_loop_group_default_loop_count, s_test_event_loop_group_default_loop_count)
 
 static int test_numa_aware_event_loop_group_setup_and_shutdown(struct aws_allocator *allocator, void *ctx) {
 

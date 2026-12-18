@@ -258,9 +258,23 @@ static void s_aws_event_loop_group_shutdown_async(void *user_data) {
     aws_thread_launch(&cleanup_thread, s_event_loop_destroy_async_thread_fn, el_group, &thread_options);
 }
 
-/* cut them in half to avoid using hyper threads for the IO work. */
+/*
+ * Cut them in half to avoid using hyper threads for the IO work.
+ *
+ * On Haiku, also cap the count at AWS_EVENT_LOOP_GROUP_HAIKU_DEFAULT_MAX_LOOPS. Each poll() event loop holds a
+ * cross-thread wakeup pipe (2 fds, source/haiku/poll_event_loop.c), and the S3 client builds three groups off this
+ * default (bootstrap, body-streaming = same size, file I/O = min(8, n)). Uncapped, a 192-CPU host starts
+ * 96 + 96 + 8 = 200 loops = 400 pipe fds before the first request, which fails with EMFILE under Haiku's 256 default
+ * RLIMIT_NOFILE (felipedbene/Haiku-Graviton#1301). An explicit loop_count is never capped.
+ */
 static uint16_t s_default_loop_count(size_t processor_count) {
-    return (uint16_t)(processor_count > 1 ? processor_count / 2 : processor_count);
+    uint16_t loop_count = (uint16_t)(processor_count > 1 ? processor_count / 2 : processor_count);
+#if defined(__HAIKU__)
+    if (loop_count > AWS_EVENT_LOOP_GROUP_HAIKU_DEFAULT_MAX_LOOPS) {
+        loop_count = AWS_EVENT_LOOP_GROUP_HAIKU_DEFAULT_MAX_LOOPS;
+    }
+#endif
+    return loop_count;
 }
 
 struct aws_event_loop_group *aws_event_loop_group_new_internal(

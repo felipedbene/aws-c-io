@@ -20,6 +20,31 @@ AWS Graviton). Same convention as the SSM agent fork
   `crt/aws-c-io`.
 - **`main`** tracks upstream, untouched.
 
+- **Branch `haiku/poll-cap-loops`** (tag `v1.1.4-haiku.1`): `haiku/poll-reduce-wakeups`
+  (`be485e4`) plus a Haiku-only cap on the *default* event-loop count, see
+  below. This is what the `aws_cli` hpkg pins from Haiku-Graviton #1301 on.
+
+## Default event-loop cap on Haiku (Haiku-Graviton #1301)
+
+`s_default_loop_count()` (`source/event_loop.c`) is half the processors. Every
+group created with `loop_count == 0` uses it, which is what awscrt's
+`EventLoopGroup(None)` and so the AWS CLI's CRT bootstrap ask for. The S3 client
+then sizes its body-streaming group the same and its file-I/O group at
+`min(8, n)`. Each Haiku `poll()` loop holds one wakeup pipe (2 fds), so a
+192-CPU c9g.metal-48xl started 96 + 96 + 8 = 200 loops = 400 pipe fds and
+`aws s3 cp` failed with `AWS_ERROR_SYS_CALL_FAILURE` (pipe EMFILE) under
+DeBeOS's 256 default `RLIMIT_NOFILE`. Upstream's own cap
+(`AWS_EVENT_LOOP_GROUP_STATIC_DEFAULT_MAX_LOOPS`, 96) only covers the static
+default group, which the CLI does not use.
+
+On `__HAIKU__` only, the default is capped at
+`AWS_EVENT_LOOP_GROUP_HAIKU_DEFAULT_MAX_LOOPS` = 16 (`include/aws/io/event_loop.h`):
+an S3 client then has at most 16 + 16 + 8 = 40 loops = 80 pipe fds. An explicit
+`loop_count` is never capped, and other platforms are unchanged. Tests:
+`event_loop_group_static_default_loop_count` (Haiku branch: 192 CPUs -> 16)
+and `event_loop_group_default_loop_count` (a `loop_count == 0` group gets
+`min(cpus/2, 16)`, an explicit 24 gets 24).
+
 ## Status (Haiku-Graviton #1203, 2026-12-14)
 
 **The CRT transfer client now connects and transfers on DeBeOS arm64**, driven
